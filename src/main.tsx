@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { Component, StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { demoStore } from './demoStore'
@@ -19,9 +19,24 @@ let store: Store | null = null
 if (Object.values(options).every(Boolean)) store = firebaseStore(options)
 else if (env.DEV) store = demoStore()
 
+/** Shows a way out instead of a blank page if a screen ever crashes. */
+class CrashGuard extends Component<{ children: ReactNode }> {
+  state = { crashed: false }
+  static getDerivedStateFromError() { return { crashed: true } }
+  render() {
+    return !this.state.crashed ? this.props.children : (
+      <main className="narrow card">
+        <h1>Something went wrong</h1>
+        <p>Readings you typed are still kept on this phone.</p>
+        <button className="primary wide" onClick={() => location.reload()}>Reload</button>
+      </main>
+    )
+  }
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {store ? <App store={store} /> : (
+    {store ? <CrashGuard><App store={store} /></CrashGuard> : (
       <main className="narrow card">
         <h1>BrushLog is not connected</h1>
         <p>Add the VITE_FIREBASE_* environment variables in Vercel, then redeploy.</p>

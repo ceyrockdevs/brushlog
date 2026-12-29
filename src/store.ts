@@ -13,6 +13,7 @@ export interface Store {
   signOut(): Promise<void>
   onInspections(since: number, cb: (i: Inspection[]) => void, err: OnError): Unsub
   /** Saving the same id twice is a no-op, so a retry never creates a duplicate. */
+  // measuredAt is replaced by the server's time, so a wrong phone clock does not matter.
   saveInspection(i: Inspection): Promise<void>
   deleteInspection(id: string): Promise<void>
   onConfig(cb: (c: Config) => void, err: OnError): Unsub
