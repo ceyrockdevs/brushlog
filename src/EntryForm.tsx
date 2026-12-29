@@ -6,7 +6,7 @@ import {
 } from './model'
 import StatusTag from './StatusTag'
 import type { Store } from './store'
-import { Chips, NumberInput, useConfirm } from './ui'
+import { NumberInput, useConfirm } from './ui'
 
 interface Draft { id: string; area: string; rows: Record<string, Row> }
 
@@ -91,7 +91,7 @@ export default function EntryForm({ store, profile, config, inspections }: Props
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (busy) return
-    if (!area) { setError(`Select the area first: ${config.areas.map((a) => a.name).join(' or ')}.`); scrollTo(0, 0); return }
+    if (!area) return
     if (problems.length) return goToProblem()
 
     const ok = await ask({
@@ -136,9 +136,20 @@ export default function EntryForm({ store, profile, config, inspections }: Props
     </section>
   )
 
+  // The area comes first; the form opens once it is chosen.
+  if (!area) return (
+    <section className="area-choice">
+      <h1>Which area are you checking?</h1>
+      {hasValues(draft) && <p>The readings you typed are kept.</p>}
+      {config.areas.map((a) => (
+        <button type="button" key={a.name} onClick={() => { change({ area: a.name }); scrollTo(0, 0) }}>{a.name}<span aria-hidden="true">›</span></button>
+      ))}
+    </section>
+  )
+
   return (
     <form ref={form} className="entry-form" onSubmit={submit} onKeyDown={onKeyDown} noValidate>
-      <h1>New inspection</h1>
+      <h1>{area.name} inspection</h1>
       {resumed && (
         <div className="card notice">
           <p>Your unfinished inspection is still here. The date and time will be when you save it.</p>
@@ -146,7 +157,10 @@ export default function EntryForm({ store, profile, config, inspections }: Props
         </div>
       )}
       <section className="card stack">
-        <Chips label="Select area" value={draft.area} onChange={(v) => change({ area: v })} options={config.areas.map((a) => ({ value: a.name, label: a.name }))} />
+        <div className="row between area-picked">
+          <div className="field">Area<strong className="clock">{area.name}</strong></div>
+          {config.areas.length > 1 && <button type="button" onClick={() => { change({ area: '' }); scrollTo(0, 0) }}>Change area</button>}
+        </div>
         <div className="field">Date and time (automatic)<strong className="clock"><Clock /></strong></div>
         <label className="switch">
           <input type="checkbox" checked={extra} onChange={(e) => { setExtra(e.target.checked); localStorage.setItem(EXTRA_KEY, e.target.checked ? '1' : '0') }} />
@@ -163,7 +177,7 @@ export default function EntryForm({ store, profile, config, inspections }: Props
               const r = draft.rows[k] ?? EMPTY
               const last = previous.get(k)
               const mm = parseNumber(r.length)
-              const status = mm !== null && mm > 0 && area ? statusOf(mm, limits) : 'ok'
+              const status = mm !== null && mm > 0 ? statusOf(mm, limits) : 'ok'
               const problem = rowProblem(k, r)
               const bad = (f: string) => problem?.field === f && r[f as 'length'] !== '' ? true : undefined
               const name = brushName(set, no)
