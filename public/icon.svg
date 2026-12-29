@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44">
+  <rect width="44" height="44" rx="10" fill="#12304f"/>
+  <g transform="translate(6 6.500)">
+    <path d="M9 2h14a2.500 2.500 0 0 1 2.500 2.500v16.200Q16 14.800 6.500 20.700V4.500A2.500 2.500 0 0 1 9 2z" fill="#fff"/>
+    <path d="M18 4l-6.200 7.300h3.700L14 16.200l6.200-7.300h-3.700z" fill="#d9691e"/>
+    <path d="M3 27.500Q16 18.500 29 27.500" fill="none" stroke="#e98b45" stroke-width="4" stroke-linecap="round"/>
+  </g>
+</svg>

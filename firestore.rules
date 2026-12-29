@@ -8,10 +8,12 @@ service cloud.firestore {
     function isStaff() { return signedIn() && role() in ['technician', 'engineer', 'superintendent']; }
     function isManager() { return signedIn() && role() in ['engineer', 'superintendent']; }
 
+    function isEngineer() { return signedIn() && role() == 'engineer'; }
+
     match /users/{uid} {
-      allow get: if signedIn() && (request.auth.uid == uid || isManager());
-      allow list: if isManager();
-      // New accounts always start as pending; a manager grants the role.
+      allow get: if signedIn() && (request.auth.uid == uid || isEngineer());
+      allow list: if isEngineer();
+      // New accounts always start as pending; an engineer grants the role.
       allow create: if signedIn() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['name', 'email', 'role'])
         && request.resource.data.role == 'pending'
@@ -19,8 +21,8 @@ service cloud.firestore {
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 80;
-      // Managers add accounts for other people with a role already set.
-      allow create: if isManager() && request.auth.uid != uid
+      // Engineers add accounts for other people with a role already set.
+      allow create: if isEngineer() && request.auth.uid != uid
         && request.resource.data.keys().hasOnly(['name', 'email', 'role'])
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
@@ -28,7 +30,7 @@ service cloud.firestore {
         && request.resource.data.email is string
         && request.resource.data.role in ['technician', 'engineer', 'superintendent'];
       // Nobody can change their own role.
-      allow update: if isManager() && request.auth.uid != uid
+      allow update: if isEngineer() && request.auth.uid != uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
         && request.resource.data.role in ['pending', 'technician', 'engineer', 'superintendent'];
     }
@@ -44,6 +46,20 @@ service cloud.firestore {
         && request.resource.data.readings is list
         && request.resource.data.readings.size() == 28;
       allow delete: if isManager();
+    }
+
+    // Append-only: nobody can edit or delete an entry, and the time and person are checked.
+    match /audit/{id} {
+      allow read: if isEngineer();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['action', 'detail', 'by', 'at'])
+        && request.resource.data.by == request.auth.uid
+        && request.resource.data.at == request.time
+        && request.resource.data.detail is string
+        && request.resource.data.detail.size() <= 1000
+        && (request.resource.data.action == 'inspection_saved'
+          || (isManager() && request.resource.data.action in ['inspection_deleted', 'limits_changed'])
+          || (isEngineer() && request.resource.data.action in ['user_added', 'role_changed']));
     }
 
     match /settings/config {

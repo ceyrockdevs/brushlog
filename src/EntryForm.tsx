@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { ALL_BRUSHES, checkRows, EMPTY, parseNumber, rowProblem, type Row } from './entry'
 import {
-  BRUSHES_PER_SET, brushKey, brushName, brushStates, DEFAULT_LIMITS, fitted, SETS, statusOf,
+  BRUSHES_PER_SET, brushKey, brushName, brushStates, DEFAULT_LIMITS, fitted, SETS, statusOf, subtitleOf,
   type Config, type Inspection, type Profile, type Reading,
 } from './model'
 import StatusTag from './StatusTag'
 import type { Store } from './store'
-import { NumberInput, useConfirm } from './ui'
+import { AreaTabs, Icon, NumberInput, useConfirm } from './ui'
 
 interface Draft { id: string; area: string; rows: Record<string, Row> }
 
@@ -80,6 +80,13 @@ export default function EntryForm({ store, profile, config, inspections }: Props
     else e.target.blur()
   }
 
+  const switchArea = async (name: string) => {
+    if (name === draft.area) return
+    // Guards against a stray tap once readings are in.
+    if (hasValues(draft) && !await ask({ title: `Switch to ${name}?`, body: `The readings you typed will be kept and saved under ${name}.`, action: `Switch to ${name}`, cancel: `Stay on ${draft.area}` })) return
+    change({ area: name })
+  }
+
   const startOver = async () => {
     if (!await ask({ title: 'Clear this inspection?', body: 'All the readings you typed will be removed.', action: 'Clear', cancel: 'Keep', danger: true })) return
     setDraft(newDraft())
@@ -128,7 +135,7 @@ export default function EntryForm({ store, profile, config, inspections }: Props
 
   if (saved) return (
     <section className="card saved" role="status">
-      <div className="tick" aria-hidden="true">✓</div>
+      <div className="tick"><Icon name="check" /></div>
       <h1>Inspection saved</h1>
       <p><strong>{saved.area}</strong> · {fullDate(saved.measuredAt)}</p>
       <Summary readings={saved.readings} limits={config.areas.find((a) => a.name === saved.area) ?? limits} />
@@ -140,10 +147,22 @@ export default function EntryForm({ store, profile, config, inspections }: Props
   if (!area) return (
     <section className="area-choice">
       <h1>Which area are you checking?</h1>
+      <p className="muted">Tap an area to open its inspection form.</p>
       {hasValues(draft) && <p>The readings you typed are kept.</p>}
-      {config.areas.map((a) => (
-        <button type="button" key={a.name} onClick={() => { change({ area: a.name }); scrollTo(0, 0) }}>{a.name}<span aria-hidden="true">›</span></button>
-      ))}
+      {config.areas.map((a) => {
+        const past = inspections.filter((i) => i.area === a.name)
+        const low = brushStates(past, a).filter((b) => b.status !== 'ok').length
+        return (
+          <button type="button" key={a.name} onClick={() => { change({ area: a.name }); scrollTo(0, 0) }}>
+            <strong>{a.name}</strong>
+            <span>
+              {subtitleOf(a) && <b>{subtitleOf(a)}</b>}
+              {past.length ? <>Last checked {fullDate(Math.max(...past.map((i) => i.measuredAt)))}<br />{low ? `${low} low or due for replacement` : 'All brushes good'}</> : 'No inspections yet'}
+            </span>
+            <Icon name="right" />
+          </button>
+        )
+      })}
     </section>
   )
 
@@ -157,11 +176,8 @@ export default function EntryForm({ store, profile, config, inspections }: Props
         </div>
       )}
       <section className="card stack">
-        <div className="row between area-picked">
-          <div className="field">Area<strong className="clock">{area.name}</strong></div>
-          {config.areas.length > 1 && <button type="button" onClick={() => { change({ area: '' }); scrollTo(0, 0) }}>Change area</button>}
-        </div>
-        <div className="field">Date and time (automatic)<strong className="clock"><Clock /></strong></div>
+        {config.areas.length > 1 && <AreaTabs value={area.name} onChange={switchArea} options={config.areas.map((a) => ({ value: a.name, label: a.name, sub: subtitleOf(a) }))} />}
+        <div className="field">Date and time (automatic)<strong className="clock"><Icon name="clock" /><Clock /></strong></div>
         <label className="switch">
           <input type="checkbox" checked={extra} onChange={(e) => { setExtra(e.target.checked); localStorage.setItem(EXTRA_KEY, e.target.checked ? '1' : '0') }} />
           Also enter current and temperature
@@ -172,7 +188,7 @@ export default function EntryForm({ store, profile, config, inspections }: Props
         const left = problems.filter((p) => p.key.startsWith(`${set}-`)).length
         return (
           <section className="card brushes" key={set}>
-            <h2 className="set-title">Set 0{set}<span className="muted">{left ? `${BRUSHES_PER_SET - left} of ${BRUSHES_PER_SET}` : '✓ Complete'}</span></h2>
+            <h2 className="set-title">Set 0{set}<span className={left ? 'pill' : 'pill good'}>{left ? `${BRUSHES_PER_SET - left} of ${BRUSHES_PER_SET}` : '✓ Complete'}</span></h2>
             {ALL_BRUSHES.filter((b) => b.set === set).map(({ no, key: k }) => {
               const r = draft.rows[k] ?? EMPTY
               const last = previous.get(k)
@@ -189,9 +205,10 @@ export default function EntryForm({ store, profile, config, inspections }: Props
                 </span>
               )
               return (
-                <div className="brush" key={k}>
+                <div className={problem ? 'brush' : 'brush done'} key={k}>
                   <div className="brush-name">
-                    <strong>{no}</strong>
+                    <strong aria-hidden="true">{problem ? no : <Icon name="check" />}</strong>
+                    {!problem && <span className="done-no">No. {no}</span>}
                     {status !== 'ok' ? <StatusTag status={status} /> : last !== undefined && <span className="muted">Last {last}</span>}
                   </div>
                   {box('length', 'length', 'mm')}

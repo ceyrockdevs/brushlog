@@ -4,9 +4,10 @@ import {
   signInWithEmailAndPassword, signOut, updateProfile, type User,
 } from 'firebase/auth'
 import {
-  collection, deleteDoc, doc, getFirestore, onSnapshot, orderBy, query, runTransaction,
-  serverTimestamp, setDoc, Timestamp, updateDoc, where,
+  collection, doc, getFirestore, limit, onSnapshot, orderBy, query, runTransaction,
+  serverTimestamp, setDoc, Timestamp, where, type Transaction,
 } from 'firebase/firestore'
+import { auditConfig, auditDeleted, auditRole, auditSaved, auditUserAdded, type AuditEntry, type NewAudit } from './audit'
 import { DEFAULT_CONFIG, type Config, type Inspection, type Profile } from './model'
 import type { Store } from './store'
 
@@ -21,6 +22,14 @@ export function firebaseStore(options: Record<string, string>): Store {
 
   const createProfile = (u: User, name: string) =>
     setDoc(doc(db, 'users', u.uid), { name: name.slice(0, 80), email: u.email, role: 'pending' })
+
+  // Saved in the same transaction as the change, so neither can happen without the other.
+  // Transactions also fail when offline instead of queueing silently.
+  const audited = (entry: NewAudit, change: (t: Transaction) => void) =>
+    runTransaction(db, async (t) => { change(t); addAudit(t, entry) })
+  const addAudit = (t: Transaction, entry: NewAudit) => {
+    t.set(doc(collection(db, 'audit')), { ...entry, by: auth.currentUser!.uid, at: serverTimestamp() })
+  }
 
   return {
     demo: false,
@@ -68,20 +77,23 @@ export function firebaseStore(options: Record<string, string>): Store {
         (e) => err(e.message),
       ),
     // A transaction fails when offline instead of queueing silently.
-    async saveInspection({ id, ...data }) {
+    async saveInspection(inspection) {
+      const { id, ...data } = inspection
       await runTransaction(db, async (t) => {
         const ref = doc(db, 'inspections', id)
-        if (!(await t.get(ref)).exists()) t.set(ref, { ...data, measuredAt: serverTimestamp() })
+        if ((await t.get(ref)).exists()) return
+        t.set(ref, { ...data, measuredAt: serverTimestamp() })
+        addAudit(t, auditSaved(inspection))
       })
     },
-    deleteInspection: (id) => deleteDoc(doc(db, 'inspections', id)),
+    deleteInspection: (i) => audited(auditDeleted(i), (t) => { t.delete(doc(db, 'inspections', i.id)) }),
     onConfig: (cb, err) =>
       onSnapshot(configRef, { includeMetadataChanges: true }, (s) => {
         // Never show the default areas just because the phone is offline.
         if (!s.exists() && s.metadata.fromCache) return
         cb(s.exists() ? (s.data() as Config) : DEFAULT_CONFIG)
       }, (e) => err(e.message)),
-    saveConfig: (c) => setDoc(configRef, c),
+    saveConfig: (c, before) => audited(auditConfig(before, c), (t) => { t.set(configRef, c) }),
     onUsers: (cb, err) =>
       onSnapshot(collection(db, 'users'), (s) => cb(s.docs.map((d) => ({ uid: d.id, ...d.data() }) as Profile)), (e) => err(e.message)),
     async createUser(name, email, role) {
@@ -92,7 +104,7 @@ export function firebaseStore(options: Record<string, string>): Store {
         // Random password nobody sees; the person sets their own from the email.
         const { user } = await createUserWithEmailAndPassword(tempAuth, email, `Aa1!${crypto.randomUUID()}`)
         try {
-          await setDoc(doc(db, 'users', user.uid), { name, email: user.email, role })
+          await audited(auditUserAdded(name, email, role), (t) => { t.set(doc(db, 'users', user.uid), { name, email: user.email, role }) })
         } catch (e) {
           await user.delete().catch(() => {})
           throw e
@@ -106,6 +118,10 @@ export function firebaseStore(options: Record<string, string>): Store {
         await deleteApp(temp)
       }
     },
-    setRole: (uid, role) => updateDoc(doc(db, 'users', uid), { role }),
+    setRole: (u, role) => audited(auditRole(u, role), (t) => { t.update(doc(db, 'users', u.uid), { role }) }),
+    onAudit: (max, cb, err) =>
+      onSnapshot(query(collection(db, 'audit'), orderBy('at', 'desc'), limit(max)), (s) => cb(s.docs.map((d) => ({
+        ...d.data(), id: d.id, at: (d.data({ serverTimestamps: 'estimate' }).at as Timestamp).toMillis(),
+      }) as AuditEntry)), (e) => err(e.message)),
   }
 }

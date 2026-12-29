@@ -1,8 +1,11 @@
 import { useState } from 'react'
-import { fitted, SETS, statusOf, toCsv, type Config, type Inspection } from './model'
-import StatusTag from './StatusTag'
+import { brushKey, brushName, fitted, MARK, SETS, statusOf, subtitleOf, toCsv, type Config, type Inspection, type Limits, type Status } from './model'
 import type { Store } from './store'
-import { Chips, Message, useConfirm } from './ui'
+import { AreaTabs, Icon, Message, useConfirm } from './ui'
+
+/** How many replaced brushes a row names before "and … more". */
+const SHOWN = 3
+const STATUS_TEXT = { ok: 'good', warn: 'low', replace: 'replace' }
 
 export default function History({ store, config, inspections }: { store: Store; config: Config; inspections: Inspection[] }) {
   const [area, setArea] = useState('')
@@ -26,55 +29,107 @@ export default function History({ store, config, inspections }: { store: Store; 
       title: 'Delete this inspection?', action: 'Delete', cancel: 'Keep', danger: true,
       body: `${i.area}, ${new Date(i.measuredAt).toLocaleString()}. This cannot be undone.`,
     })) return
-    try { await store.deleteInspection(i.id); setError('') } catch (e) { setError(`Not deleted: ${(e as Error).message}`) }
+    try { await store.deleteInspection(i); setError('') } catch (e) { setError(`Not deleted: ${(e as Error).message}`) }
+  }
+
+  // Newest first, under one heading per month.
+  const months: { title: string; items: Inspection[] }[] = []
+  for (const i of list) {
+    const title = new Date(i.measuredAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+    if (months.at(-1)?.title !== title) months.push({ title, items: [] })
+    months[months.length - 1].items.push(i)
   }
 
   return (
     <>
-      <h1>History</h1>
-      {error && <Message ok={false} text={error} onClose={() => setError('')} />}
-      {areas.length > 1 && <Chips label="Area" value={area} onChange={setArea} options={[{ value: '', label: 'All' }, ...areas.map((a) => ({ value: a, label: a }))]} />}
-      <div className="row between">
-        <span className="muted">{list.length} {list.length === 1 ? 'inspection' : 'inspections'} in the last year</span>
-        <button onClick={download} disabled={!list.length}>Export to Excel</button>
+      <div className="row between nowrap">
+        <h1 className="flush">History</h1>
+        <button className="with-icon" onClick={download} disabled={!list.length}><Icon name="download" />Export to Excel</button>
       </div>
-      {list.map((i) => {
-        const limits = config.areas.find((a) => a.name === i.area)
-        const replaced = i.readings.filter((r) => r.newLength !== null).length
-        const low = limits ? i.readings.filter((r) => statusOf(fitted(r), limits) !== 'ok').length : 0
-        return (
-          <details className="card" key={i.id}>
-            <summary>
-              <span className="summary-main">
-                <strong>{new Date(i.measuredAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</strong>
-                <span className="muted">{i.area} · {i.createdByName}</span>
-                <span className="muted">{low ? `▲ ${low} low` : limits ? '✓ None low' : 'No limits set'}{replaced ? ` · ${replaced} replaced` : ''}</span>
-              </span>
-            </summary>
-            <div className="grid2">
-              {SETS.map((set) => (
-                <table key={set}>
-                  <caption>Set 0{set}</caption>
-                  <thead><tr><th>No.</th><th>mm</th><th>Status</th><th>A</th><th>°C</th></tr></thead>
-                  <tbody>
-                    {i.readings.filter((r) => r.set === set).map((r) => (
-                      <tr key={r.no}>
-                        <td>{r.no}</td>
-                        <td>{r.length}{r.newLength !== null && ` → ${r.newLength}`}</td>
-                        <td>{limits ? <StatusTag status={statusOf(r.length, limits)} /> : '–'}</td>
-                        <td>{r.current ?? '–'}</td>
-                        <td>{r.temperature ?? '–'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              ))}
-            </div>
-            <button className="danger wide" onClick={() => remove(i)}>Delete inspection</button>
-          </details>
-        )
-      })}
+      {error && <Message ok={false} text={error} onClose={() => setError('')} />}
+      {areas.length > 1 && <AreaTabs value={area} onChange={setArea} options={[{ value: '', label: 'All' }, ...areas.map((a) => {
+        const known = config.areas.find((x) => x.name === a)
+        return { value: a, label: a, sub: known && subtitleOf(known) }
+      })]} />}
+      {!list.length && <p className="card muted">No inspections in the last year.</p>}
+      {months.map((m) => (
+        <section key={m.title}>
+          <div className="month"><h2>{m.title}</h2><span className="muted">{m.items.length} {m.items.length === 1 ? 'inspection' : 'inspections'}</span></div>
+          <div className="card log">
+            {m.items.map((i) => <Entry key={i.id} inspection={i} limits={config.areas.find((a) => a.name === i.area)} onDelete={() => remove(i)} />)}
+          </div>
+        </section>
+      ))}
       {dialog}
     </>
+  )
+}
+
+/** One inspection: a row with its result, opening to every brush. */
+function Entry({ inspection: i, limits, onDelete }: { inspection: Inspection; limits?: Limits; onDelete: () => void }) {
+  const [open, setOpen] = useState(false)
+  const at = new Date(i.measuredAt)
+  const count = (s: Status) => (limits ? i.readings.filter((r) => statusOf(fitted(r), limits) === s).length : 0)
+  const replace = count('replace')
+  const low = count('warn')
+  const changed = i.readings.filter((r) => r.newLength !== null)
+  const names = changed.slice(0, SHOWN).map((r) => brushName(r.set, r.no)).join(', ')
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        <strong className="area-badge">{i.area}</strong>
+        <span className="summary-main">
+          <strong>{at.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, {at.toLocaleTimeString(undefined, { timeStyle: 'short' })}</strong>
+          <span className="muted">{i.createdByName}</span>
+          <span className="results">
+            {replace > 0 && <span className="tag replace">{MARK.replace} {replace} to replace</span>}
+            {low > 0 && <span className="tag warn">{MARK.warn} {low} low</span>}
+            {limits && !replace && !low && <span className="tag">{MARK.ok} All good</span>}
+            {!limits && <span className="tag neutral">No limits set</span>}
+          </span>
+          {changed.length > 0 && (
+            <span className="replaced"><Icon name="swap" /><span><b>Replaced:</b> {names}{changed.length > SHOWN && ` and ${changed.length - SHOWN} more`}</span></span>
+          )}
+        </span>
+      </summary>
+      {open && (
+        <div className="log-body">
+          {changed.length > 0 && (
+            <div className="replaced-list">
+              <h3><Icon name="swap" />{changed.length} {changed.length === 1 ? 'brush' : 'brushes'} replaced</h3>
+              <ul>
+                {changed.map((r) => (
+                  <li key={brushKey(r.set, r.no)}><strong>{brushName(r.set, r.no)}</strong><span>{r.length} mm → <b>{r.newLength} mm</b></span></li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <p className="muted">Carbon length in mm after the inspection</p>
+          <div className="grid2">
+            {SETS.map((set) => (
+              <div key={set}>
+                <h3 className="set-name">Set 0{set}</h3>
+                <ul className="tiles">
+                  {i.readings.filter((r) => r.set === set).map((r) => {
+                    const status = limits && statusOf(fitted(r), limits)
+                    return (
+                      <li key={r.no} className={`tile ${status ?? ''} ${r.newLength === null ? '' : 'new'}`}>
+                        <span>No. {r.no}</span>
+                        <strong>{fitted(r)}</strong>
+                        {status && <span className="mark" role="img" aria-label={STATUS_TEXT[status]}>{MARK[status]}</span>}
+                        {r.newLength !== null && <span className="was">New, was {r.length}</span>}
+                        {r.current !== null && <span>{r.current} A</span>}
+                        {r.temperature !== null && <span>{r.temperature} °C</span>}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <button className="quiet" onClick={onDelete}><Icon name="trash" />Delete inspection</button>
+        </div>
+      )}
+    </details>
   )
 }

@@ -1,3 +1,4 @@
+import { auditConfig, auditDeleted, auditRole, auditSaved, auditUserAdded, type AuditEntry, type NewAudit } from './audit'
 import { DAY, DEFAULT_CONFIG, type Config, type Inspection, type Profile, type Role } from './model'
 import type { Store } from './store'
 
@@ -24,20 +25,21 @@ function sample(): Inspection[] {
   })
 }
 
-interface State { me: Profile | null; users: Profile[]; inspections: Inspection[]; config: Config }
+interface State { me: Profile | null; users: Profile[]; inspections: Inspection[]; config: Config; audit: AuditEntry[] }
 const KEY = 'brushlog-demo-3'
 
 export function demoStore(): Store {
   const users = (['technician', 'engineer', 'superintendent', 'pending'] as Role[])
     .map((role) => ({ uid: role, name: `Demo ${role}`, email: `${role}@example.com`, role }))
   const saved = localStorage.getItem(KEY)
-  let state: State = saved ? JSON.parse(saved) : { me: null, users, inspections: sample(), config: DEFAULT_CONFIG }
+  let state: State = { me: null, users, inspections: sample(), config: DEFAULT_CONFIG, audit: [], ...(saved && JSON.parse(saved)) }
   const subs = new Set<() => void>()
   const set = (patch: Partial<State>) => {
     state = { ...state, ...patch }
     localStorage.setItem(KEY, JSON.stringify(state))
     subs.forEach((f) => f())
   }
+  const log = (a: NewAudit) => ({ audit: [{ ...a, id: crypto.randomUUID(), at: Date.now(), by: state.me!.uid }, ...state.audit] })
   const watch = (f: () => void) => { subs.add(f); f(); return () => { subs.delete(f) } }
 
   return {
@@ -53,16 +55,19 @@ export function demoStore(): Store {
     async signOut() { set({ me: null }) },
     onInspections: (since, cb) => watch(() => cb(state.inspections.filter((i) => i.measuredAt >= since))),
     async saveInspection(i) {
-      if (!state.inspections.some((x) => x.id === i.id)) set({ inspections: [...state.inspections, i] })
+      if (!state.inspections.some((x) => x.id === i.id)) set({ inspections: [...state.inspections, i], ...log(auditSaved(i)) })
     },
-    async deleteInspection(id) { set({ inspections: state.inspections.filter((i) => i.id !== id) }) },
+    async deleteInspection(i) { set({ inspections: state.inspections.filter((x) => x.id !== i.id), ...log(auditDeleted(i)) }) },
     onConfig: (cb) => watch(() => cb(state.config)),
-    async saveConfig(config) { set({ config }) },
+    async saveConfig(config, before) { set({ config, ...log(auditConfig(before, config)) }) },
     onUsers: (cb) => watch(() => cb(state.users)),
     async createUser(name, email, role) {
       if (state.users.some((u) => u.email === email)) throw new Error('That email already has an account.')
-      set({ users: [...state.users, { uid: crypto.randomUUID(), name, email, role }] })
+      set({ users: [...state.users, { uid: crypto.randomUUID(), name, email, role }], ...log(auditUserAdded(name, email, role)) })
     },
-    async setRole(uid, role) { set({ users: state.users.map((u) => (u.uid === uid ? { ...u, role } : u)) }) },
+    async setRole(user, role) {
+      set({ users: state.users.map((u) => (u.uid === user.uid ? { ...u, role } : u)), ...log(auditRole(user, role)) })
+    },
+    onAudit: (max, cb) => watch(() => cb(state.audit.slice(0, max))),
   }
 }

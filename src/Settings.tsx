@@ -1,23 +1,20 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { authMessage } from './authMessage'
-import { DEFAULT_LIMITS, ROLES, type Area, type Config, type Profile, type Role } from './model'
+import { DEFAULT_LIMITS, subtitleOf, type Area, type Config } from './model'
 import { parseNumber } from './entry'
+import StatusTag from './StatusTag'
 import type { Store } from './store'
-import { Chips, Message, NumberInput, useConfirm } from './ui'
+import { Icon, Message, Stepper, useConfirm } from './ui'
 
-interface Row { key: string; saved: boolean; name: string; replaceMm: string; warnMm: string }
+interface Row { key: string; saved: boolean; name: string; subtitle: string; replaceMm: string; warnMm: string }
 const toRow = (a: Area, saved: boolean): Row =>
-  ({ key: crypto.randomUUID(), saved, name: a.name, replaceMm: String(a.replaceMm), warnMm: String(a.warnMm) })
+  ({ key: crypto.randomUUID(), saved, name: a.name, subtitle: subtitleOf(a), replaceMm: String(a.replaceMm), warnMm: String(a.warnMm) })
 
-export default function Settings({ store, profile, config }: { store: Store; profile: Profile; config: Config }) {
+export default function Settings({ store, config, engineer }: { store: Store; config: Config; engineer: boolean }) {
   const [rows, setRows] = useState<Row[]>(() => config.areas.map((a) => toRow(a, true)))
-  const [users, setUsers] = useState<Profile[]>([])
-  const [person, setPerson] = useState({ name: '', email: '', role: 'technician' as Role })
   const [ask, dialog] = useConfirm()
-  const [adding, setAdding] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  useEffect(() => store.onUsers(setUsers, setError), [store])
 
   const attempt = async (f: () => Promise<void>, done: string) => {
     setMessage('')
@@ -27,7 +24,7 @@ export default function Settings({ store, profile, config }: { store: Store; pro
   const save = (e: FormEvent) => {
     e.preventDefault()
     setMessage('')
-    const areas = rows.map((r) => ({ name: r.name.trim(), replaceMm: parseNumber(r.replaceMm) ?? 0, warnMm: parseNumber(r.warnMm) ?? 0 }))
+    const areas = rows.map((r) => ({ name: r.name.trim(), subtitle: r.subtitle.trim(), replaceMm: parseNumber(r.replaceMm) ?? 0, warnMm: parseNumber(r.warnMm) ?? 0 }))
     if (areas.some((x) => !x.name)) return setError('Every area needs a name.')
     if (new Set(areas.map((x) => x.name.toLowerCase())).size < areas.length) return setError('Two areas have the same name.')
     const range = areas.find((x) => !(x.replaceMm > 0 && x.replaceMm <= 100 && x.warnMm > 0 && x.warnMm <= 100))
@@ -35,76 +32,48 @@ export default function Settings({ store, profile, config }: { store: Store; pro
     const bad = areas.find((x) => x.warnMm < x.replaceMm)
     if (bad) return setError(`${bad.name}: the low warning must be the same as or above the replace limit.`)
     attempt(async () => {
-      await store.saveConfig({ areas })
+      await store.saveConfig({ areas }, config)
       setRows((rs) => rs.map((r) => ({ ...r, name: r.name.trim(), saved: true })))
     }, 'Settings saved.')
   }
-  const addUser = async (e: FormEvent) => {
-    e.preventDefault()
-    const name = person.name.trim()
-    const email = person.email.trim().toLowerCase()
-    setAdding(true)
-    await attempt(async () => {
-      await store.createUser(name, email, person.role)
-      setPerson({ name: '', email: '', role: 'technician' })
-    }, store.demo ? `${name} added (demo only, no email sent).` : `${name} added. We emailed ${email} a link to set a password.`)
-    setAdding(false)
+  const remove = async (r: Row) => {
+    if (r.saved && !await ask({ title: `Remove ${r.name}?`, body: 'Technicians will no longer be able to choose it. Its old inspections stay in History. Tap Save changes afterwards to finish.', action: 'Remove', cancel: 'Keep', danger: true })) return
+    setRows((rs) => rs.filter((x) => x.key !== r.key))
   }
   const update = (key: string, patch: Partial<Row>) => setRows(rows.map((r) => (r.key === key ? { ...r, ...patch } : r)))
 
-  const dirty = JSON.stringify(rows.map((r) => [r.name.trim(), parseNumber(r.replaceMm), parseNumber(r.warnMm)]))
-    !== JSON.stringify(config.areas.map((a) => [a.name, a.replaceMm, a.warnMm]))
-  const changeRole = async (u: Profile, role: Role) => {
-    if (await ask({ title: `Change ${u.name} to ${role}?`, body: role === 'pending' ? 'They will lose access to the app.' : undefined, action: 'Change' }))
-      attempt(() => store.setRole(u.uid, role), `${u.name} is now ${role}.`)
-  }
+  const dirty = JSON.stringify(rows.map((r) => [r.name.trim(), r.subtitle.trim(), parseNumber(r.replaceMm), parseNumber(r.warnMm)]))
+    !== JSON.stringify(config.areas.map((a) => [a.name, subtitleOf(a), a.replaceMm, a.warnMm]))
 
   return (
     <>
       <h1>Settings</h1>
+      {engineer && <div className="links">
+        <a href="#roles"><span className="dot info"><Icon name="people" /></span>User roles</a>
+        <a href="#audit"><span className="dot info"><Icon name="log" /></span>Audit log</a>
+      </div>}
       {message && <Message ok text={message} onClose={() => setMessage('')} />}
       {error && <Message ok={false} text={error} onClose={() => setError('')} />}
       <form className="card" onSubmit={save} noValidate>
         <h2>Areas and length limits</h2>
         {rows.map((r) => (
-          <fieldset key={r.key}>
-            <legend>{r.saved ? r.name : 'New area'}</legend>
-            {!r.saved && <label className="field">Area name<input maxLength={40} value={r.name} onChange={(e) => update(r.key, { name: e.target.value })} /></label>}
-            <div className="two">
-              <label className="field">Replace at (mm)<NumberInput value={r.replaceMm} onValue={(v) => update(r.key, { replaceMm: v })} /></label>
-              <label className="field">Low warning at (mm)<NumberInput value={r.warnMm} onValue={(v) => update(r.key, { warnMm: v })} /></label>
+          <fieldset key={r.key} aria-label={r.name || 'New area'}>
+            <div className="row between nowrap">
+              <h3>{r.saved ? r.name : 'New area'}</h3>
+              {rows.length > 1 && <button type="button" className="quiet" aria-label={`Remove ${r.name || 'new area'}`} onClick={() => remove(r)}><Icon name="trash" />Remove</button>}
             </div>
-            <button type="button" disabled={rows.length === 1} aria-label={`Remove ${r.name || 'new area'}`} onClick={() => setRows(rows.filter((x) => x.key !== r.key))}>Remove</button>
+            {!r.saved && <label className="field">Area name<input autoFocus maxLength={40} placeholder="For example GT 2" value={r.name} onChange={(e) => update(r.key, { name: e.target.value })} /></label>}
+            <label className="field">Sub heading<input maxLength={40} placeholder="For example Steam turbine" value={r.subtitle} onChange={(e) => update(r.key, { subtitle: e.target.value })} /></label>
+            <div className="limit"><StatusTag status="replace" /><span>at or below</span><Stepper label={`${r.name} replace limit`} value={r.replaceMm} onValue={(v) => update(r.key, { replaceMm: v })} /></div>
+            <div className="limit"><StatusTag status="warn" /><span>at or below</span><Stepper label={`${r.name} low warning`} value={r.warnMm} onValue={(v) => update(r.key, { warnMm: v })} /></div>
           </fieldset>
         ))}
         <div className="two">
-          <button type="button" onClick={() => setRows([...rows, toRow({ name: '', ...DEFAULT_LIMITS }, false)])}>Add area</button>
+          <button type="button" onClick={() => setRows([...rows, toRow({ name: '', ...DEFAULT_LIMITS }, false)])}><Icon name="plus" />Add area</button>
           <button className="primary" disabled={!dirty}>{dirty ? 'Save changes' : 'Saved'}</button>
         </div>
-        <p className="muted">Removing an area keeps its inspections in History. Saved areas can't be renamed.</p>
+        <p className="muted">{dirty ? 'You have changes that are not saved yet.' : 'Each area has its own limits. Saved areas can\'t be renamed.'}</p>
       </form>
-
-      <form className="card stack" onSubmit={addUser}>
-        <h2>Add a person</h2>
-        <label className="field">Full name<input required maxLength={80} pattern=".*\S.*" autoComplete="off" value={person.name} onChange={(e) => setPerson({ ...person, name: e.target.value })} /></label>
-        <label className="field">Email<input required type="email" autoComplete="off" value={person.email} onChange={(e) => setPerson({ ...person, email: e.target.value })} /></label>
-        <Chips label="Role" value={person.role} onChange={(role) => setPerson({ ...person, role })} options={ROLES.filter((r) => r !== 'pending').map((r) => ({ value: r, label: r }))} />
-        <button className="primary" disabled={adding}>{adding ? 'Adding…' : 'Add person'}</button>
-      </form>
-
-      <section className="card">
-        <h2>People</h2>
-        <ul className="people">
-          {[...users].sort((a, b) => Number(b.role === 'pending') - Number(a.role === 'pending') || a.name.localeCompare(b.name)).map((u) => (
-            <li key={u.uid}>
-              <span><strong>{u.name}{u.uid === profile.uid && ' (you)'}</strong><span className="muted">{u.email}</span></span>
-              <select aria-label={`Role for ${u.name}`} value={u.role} disabled={u.uid === profile.uid} onChange={(e) => changeRole(u, e.target.value as Role)}>
-                {ROLES.map((r) => <option key={r} value={r}>{r === 'pending' ? 'no access' : r}</option>)}
-              </select>
-            </li>
-          ))}
-        </ul>
-      </section>
       {dialog}
     </>
   )

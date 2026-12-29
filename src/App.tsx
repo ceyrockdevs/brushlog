@@ -1,11 +1,15 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { authMessage } from './authMessage'
 import EntryForm from './EntryForm'
-import { DAY, isManager, type Config, type Inspection, type Profile } from './model'
+import { DAY, isEngineer, isManager, type Config, type Inspection, type Profile } from './model'
+import { roleLabel } from './audit'
 import type { Store } from './store'
+import { Icon, Logo, Skeleton, Splash, type IconName } from './ui'
 
 const Dashboard = lazy(() => import('./Dashboard'))
 const History = lazy(() => import('./History'))
+const AuditLog = lazy(() => import('./AuditLog'))
+const UserRoles = lazy(() => import('./UserRoles'))
 const Settings = lazy(() => import('./Settings'))
 
 export default function App({ store }: { store: Store }) {
@@ -17,12 +21,12 @@ export default function App({ store }: { store: Store }) {
     <>
       {store.demo && <div className="demo">Demo mode: sample data, saved only in this browser</div>}
       {error && <p className="error banner" role="alert">{error}</p>}
-      {profile === undefined ? <p className="narrow">Loading…</p>
+      {profile === undefined ? !error && <Splash />
         : profile === null ? <SignIn store={store} />
         : profile.role === 'pending' ? (
           <main className="narrow card">
             <h1>Waiting for access</h1>
-            <p>Your account ({profile.email}) is ready. Ask an engineer or superintendent to give you a role.</p>
+            <p>Your account ({profile.email}) is ready. Ask an engineer to give you a role.</p>
             <button onClick={() => store.signOut()}>Sign out</button>
           </main>
         ) : <Main key={profile.uid} store={store} profile={profile} />}
@@ -30,12 +34,14 @@ export default function App({ store }: { store: Store }) {
   )
 }
 
-const TABS = [
-  { id: 'dashboard', label: 'Dashboard', icon: 'M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 4v3h6V4z' },
-  { id: 'new', label: 'New', icon: 'M12 5v14M5 12h14' },
-  { id: 'history', label: 'History', icon: 'M4 6h16M4 12h16M4 18h16' },
-  { id: 'settings', label: 'Settings', icon: 'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4' },
+const TABS: { id: string; label: string; icon: IconName }[] = [
+  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+  { id: 'new', label: 'New', icon: 'plus' },
+  { id: 'history', label: 'History', icon: 'history' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
 ]
+// Pages opened from Settings, for engineers only.
+const SUBPAGES = ['roles', 'audit']
 
 // The tab lives in the URL so the phone's Back button moves between tabs.
 const onHash = (f: () => void) => { addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }
@@ -49,7 +55,7 @@ function Main({ store, profile }: { store: Store; profile: Profile }) {
   const manager = isManager(profile.role)
   const hash = useSyncExternalStore(onHash, () => location.hash.slice(1))
   const online = useSyncExternalStore(onNetwork, () => navigator.onLine)
-  const tab = !manager ? 'new' : TABS.some((t) => t.id === hash) ? hash : 'dashboard'
+  const tab = !manager ? 'new' : (SUBPAGES.includes(hash) && isEngineer(profile.role)) || TABS.some((t) => t.id === hash) ? hash : 'dashboard'
   const [inspections, setInspections] = useState<Inspection[]>()
   const [config, setConfig] = useState<Config>()
   const [error, setError] = useState('')
@@ -62,33 +68,39 @@ function Main({ store, profile }: { store: Store; profile: Profile }) {
   return (
     <div className={manager ? 'app with-nav' : 'app'}>
       <header>
-        <strong className="brand">BrushLog</strong>
+        <strong className="brand"><Logo />BrushLog</strong>
         {manager && (
           <nav aria-label="Main">
             {TABS.map((t) => (
-              <a key={t.id} href={`#${t.id}`} aria-current={t.id === tab ? 'page' : undefined}>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={t.icon} /></svg>{t.label}
+              <a key={t.id} href={`#${t.id}`} aria-current={t.id === (SUBPAGES.includes(tab) ? 'settings' : tab) ? 'page' : undefined}>
+                <span className={`nav-icon ${t.id}`}><Icon name={t.icon} /></span>{t.label}
               </a>
             ))}
           </nav>
         )}
-        <span className="who">{profile.name}</span>
+        <span className="who">{profile.name}<small>{roleLabel(profile.role)}</small></span>
         <button onClick={() => store.signOut()}>Sign out</button>
       </header>
       {!online && <p className="offline" role="status">No connection. What you type is kept on this phone.</p>}
       <main>
         {error && <p className="error" role="alert">{error}</p>}
-        {!inspections || !config ? !error && <p>{online ? 'Loading…' : 'Waiting for a connection…'}</p> : (
-          <Suspense fallback={<p>Loading…</p>}>
+        {!inspections || !config ? !error && <Skeleton online={online} /> : (
+          <Suspense fallback={<Skeleton />}>
             {tab === 'new' ? <EntryForm store={store} profile={profile} config={config} inspections={inspections} />
-              : tab === 'dashboard' ? <Dashboard config={config} inspections={inspections} />
+              : tab === 'dashboard' ? <Dashboard config={config} inspections={inspections} name={profile.name} />
               : tab === 'history' ? <History store={store} config={config} inspections={inspections} />
-              : <Settings store={store} profile={profile} config={config} />}
+              : tab === 'roles' ? <UserRoles store={store} profile={profile} />
+              : tab === 'audit' ? <AuditLog store={store} />
+              : <Settings store={store} config={config} engineer={isEngineer(profile.role)} />}
           </Suspense>
         )}
       </main>
     </div>
   )
+}
+
+function Brand() {
+  return <div className="welcome-brand"><Logo /><h1>BrushLog</h1><p>Generator carbon brush inspections</p></div>
 }
 
 function SignIn({ store }: { store: Store }) {
@@ -112,20 +124,21 @@ function SignIn({ store }: { store: Store }) {
   }
 
   if (store.demo) return (
-    <main className="narrow card">
-      <h1>BrushLog</h1>
+    <main className="narrow card welcome">
+      <Brand />
       <p>Choose a role to try:</p>
       <div className="stack">
         {['technician', 'engineer', 'superintendent'].map((r) => (
-          <button key={r} className="primary" onClick={() => store.signIn(`${r}@example.com`, '')}>{r}</button>
+          <button key={r} onClick={() => store.signIn(`${r}@example.com`, '')}>{r}</button>
         ))}
       </div>
     </main>
   )
 
   return (
-    <main className="narrow card">
-      <h1>BrushLog</h1>
+    <main className="narrow card welcome">
+      <Brand />
+      <h2>{create ? 'Create your account' : 'Sign in'}</h2>
       <form className="stack" onSubmit={submit}>
         {create && <label>Full name<input required maxLength={80} pattern=".*\S.*" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /></label>}
         <label>Email<input required type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>

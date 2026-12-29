@@ -6,6 +6,9 @@ export type Role = 'pending' | 'technician' | 'engineer' | 'superintendent'
 export const ROLES: Role[] = ['pending', 'technician', 'engineer', 'superintendent']
 export const isManager = (r: Role) => r === 'engineer' || r === 'superintendent'
 
+/** Only engineers see User roles and the Audit log. firestore.rules enforces the same. */
+export const isEngineer = (r: Role) => r === 'engineer'
+
 export interface Profile { uid: string; name: string; email: string; role: Role }
 
 export interface Reading {
@@ -29,12 +32,16 @@ export interface Inspection {
 }
 
 export interface Limits { replaceMm: number; warnMm: number }
-export interface Area extends Limits { name: string }
+export interface Area extends Limits { name: string; subtitle?: string }
+const SUBTITLES: Record<string, string> = { ST: 'Steam turbine', GT: 'Gas turbine' }
+/** The sub heading set in Settings; ST and GT have one until someone changes it. */
+export const subtitleOf = (a: Area) => a.subtitle ?? SUBTITLES[a.name] ?? ''
 export interface Config { areas: Area[] }
 export const DEFAULT_LIMITS: Limits = { replaceMm: 23, warnMm: 25 }
 export const DEFAULT_CONFIG: Config = { areas: ['ST', 'GT'].map((name) => ({ name, ...DEFAULT_LIMITS })) }
 
 export type Status = 'ok' | 'warn' | 'replace'
+export const MARK: Record<Status, string> = { ok: '✓', warn: '▲', replace: '✕' }
 export function statusOf(mm: number, c: Limits): Status {
   return mm <= c.replaceMm ? 'replace' : mm <= c.warnMm ? 'warn' : 'ok'
 }
