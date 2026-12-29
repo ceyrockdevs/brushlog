@@ -32,7 +32,7 @@ export interface Limits { replaceMm: number; warnMm: number }
 export interface Area extends Limits { name: string }
 export interface Config { areas: Area[] }
 export const DEFAULT_LIMITS: Limits = { replaceMm: 23, warnMm: 25 }
-export const DEFAULT_CONFIG: Config = { areas: [{ name: 'ST', ...DEFAULT_LIMITS }] }
+export const DEFAULT_CONFIG: Config = { areas: ['ST', 'GT'].map((name) => ({ name, ...DEFAULT_LIMITS })) }
 
 export type Status = 'ok' | 'warn' | 'replace'
 export function statusOf(mm: number, c: Limits): Status {

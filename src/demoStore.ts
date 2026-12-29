@@ -25,7 +25,7 @@ function sample(): Inspection[] {
 }
 
 interface State { me: Profile | null; users: Profile[]; inspections: Inspection[]; config: Config }
-const KEY = 'brushlog-demo-2'
+const KEY = 'brushlog-demo-3'
 
 export function demoStore(): Store {
   const users = (['technician', 'engineer', 'superintendent', 'pending'] as Role[])

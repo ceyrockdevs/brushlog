@@ -91,7 +91,7 @@ export default function EntryForm({ store, profile, config, inspections }: Props
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (busy) return
-    if (!area) { setError('Choose the area first.'); scrollTo(0, 0); return }
+    if (!area) { setError(`Select the area first: ${config.areas.map((a) => a.name).join(' or ')}.`); scrollTo(0, 0); return }
     if (problems.length) return goToProblem()
 
     const ok = await ask({
@@ -146,7 +146,7 @@ export default function EntryForm({ store, profile, config, inspections }: Props
         </div>
       )}
       <section className="card stack">
-        <Chips label="Area" value={draft.area} onChange={(v) => change({ area: v })} options={config.areas.map((a) => ({ value: a.name, label: a.name }))} />
+        <Chips label="Select area" value={draft.area} onChange={(v) => change({ area: v })} options={config.areas.map((a) => ({ value: a.name, label: a.name }))} />
         <div className="field">Date and time (automatic)<strong className="clock"><Clock /></strong></div>
         <label className="switch">
           <input type="checkbox" checked={extra} onChange={(e) => { setExtra(e.target.checked); localStorage.setItem(EXTRA_KEY, e.target.checked ? '1' : '0') }} />
