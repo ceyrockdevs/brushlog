@@ -1,0 +1,57 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function role() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function isStaff() { return signedIn() && role() in ['technician', 'engineer', 'superintendent']; }
+    function isManager() { return signedIn() && role() in ['engineer', 'superintendent']; }
+
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isManager());
+      allow list: if isManager();
+      // New accounts always start as pending; a manager grants the role.
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'email', 'role'])
+        && request.resource.data.role == 'pending'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80;
+      // Managers add accounts for other people with a role already set.
+      allow create: if isManager() && request.auth.uid != uid
+        && request.resource.data.keys().hasOnly(['name', 'email', 'role'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 80
+        && request.resource.data.email is string
+        && request.resource.data.role in ['technician', 'engineer', 'superintendent'];
+      // Nobody can change their own role.
+      allow update: if isManager() && request.auth.uid != uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+        && request.resource.data.role in ['pending', 'technician', 'engineer', 'superintendent'];
+    }
+
+    match /inspections/{id} {
+      allow read: if isStaff();
+      allow create: if isStaff()
+        && request.resource.data.keys().hasOnly(['area', 'measuredAt', 'createdBy', 'createdByName', 'readings'])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdByName is string
+        && request.resource.data.area is string
+        && request.resource.data.measuredAt is int
+        && request.resource.data.readings is list
+        && request.resource.data.readings.size() == 28;
+      allow delete: if isManager();
+    }
+
+    match /settings/config {
+      allow read: if isStaff();
+      allow write: if isManager()
+        && request.resource.data.keys().hasOnly(['areas'])
+        && request.resource.data.areas is list
+        && request.resource.data.areas.size() > 0;
+    }
+  }
+}
